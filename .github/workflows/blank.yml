@@ -8,33 +8,41 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract ZIP if present and locate project
+      - name: Extract ZIP and locate project
         id: find_project
+        shell: bash
         run: |
-          shopt -s globstar nullglob
+          rm -rf _extracted
           mkdir -p _extracted
-          for z in *.zip **/*.zip; do
-            echo "Extracting $z..."
-            unzip -oq "$z" -d _extracted
-          done
+
+          mapfile -t ZIPS < <(find . -maxdepth 3 -name "*.zip" -not -path "./.git/*" -not -path "./_extracted/*")
+          if [ "${#ZIPS[@]}" -gt 0 ]; then
+            for z in "${ZIPS[@]}"; do
+              echo "Extracting: $z"
+              unzip -oq "$z" -d _extracted
+            done
+          fi
 
           if [ -f "settings.gradle.kts" ] || [ -f "settings.gradle" ]; then
             PROJECT_DIR="."
           else
-            FOUND=$(find _extracted . -maxdepth 4 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | head -n 1)
+            FOUND=$(find _extracted . -maxdepth 4 -not -path "./.git/*" \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | head -n 1)
             if [ -z "$FOUND" ]; then
-              echo "Could not find settings.gradle.kts or settings.gradle"
+              echo "ERROR: settings.gradle.kts বা settings.gradle পাওয়া যায়নি।"
+              ls -la
+              ls -la _extracted
               exit 1
             fi
             PROJECT_DIR=$(dirname "$FOUND")
           fi
 
-          echo "Project found at: $PROJECT_DIR"
+          echo "Project directory: $PROJECT_DIR"
           echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17
@@ -43,19 +51,45 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Configure local.properties
+        shell: bash
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: |
+          SDK_PATH="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "sdk.dir=$SDK_PATH" > local.properties
+          echo "Using Android SDK at: $SDK_PATH"
+
+      - name: Detect Gradle version
+        id: gradle_ver
+        shell: bash
+        working-directory: ${{ steps.find_project.outputs.project_dir }}
+        run: |
+          VER="8.9"
+          if grep -rqE 'com\.android\.application.*["'\'']8\.(0|1|2|3)' . ; then
+            VER="8.4"
+          elif grep -rqE 'com\.android\.application.*["'\'']8\.(4|5|6)' . ; then
+            VER="8.7"
+          fi
+          echo "Selected Gradle version: $VER"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: ${{ steps.gradle_ver.outputs.version }}
 
       - name: Build Debug APK
+        shell: bash
         working-directory: ${{ steps.find_project.outputs.project_dir }}
         run: |
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
-            ./gradlew assembleDebug --stacktrace
+            ./gradlew assembleDebug --no-daemon --stacktrace
           else
-            gradle assembleDebug --stacktrace
+            gradle assembleDebug --no-daemon --stacktrace
           fi
 
       - name: Upload APK artifact
