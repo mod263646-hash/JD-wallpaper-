@@ -48,3 +48,4 @@ jobs:
           name: JD-Wallpaper-APK
           path: ${{ steps.find.outputs.dir }}/app/build/outputs/apk/debug/*.apk
            I will open the zip file and create the APK. Spell
+zip file Find it, then open it and install the APK.
